@@ -11,6 +11,8 @@ class CausalImpactResult:
     summary: str               # Tabular summary string
     report: str                # Plain-language report string
     alpha: float = 0.05
+    holdout_mask: pd.Series | None = None                        # True for held-out periods
+    holdout_span: tuple[pd.Timestamp, pd.Timestamp] | None = None  # Calendar span, for shading
 
 
 @dataclass
