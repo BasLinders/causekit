@@ -85,6 +85,32 @@ def render_column_mapping(df: pd.DataFrame, key_prefix: str = "") -> dict | None
         help="The date on which the intervention occurred. Splits the series into pre and post periods.",
     )
 
+    holdout_period = None
+    use_holdout = st.checkbox(
+        "Exclude a holdout period",
+        key=f"{key_prefix}use_holdout",
+        help=(
+            "Leave out a date range from the analysis — typically a ramp-up window right after "
+            "the intervention, or a post-period stretch distorted by an unrelated event (e.g. a "
+            "promotion or outage). Held-out dates are still forecast, so the counterfactual stays "
+            "aligned, but they don't count towards the estimated effect. If the range falls in the "
+            "pre-period, those dates are skipped when training the model."
+        ),
+    )
+    if use_holdout:
+        default_end = min(intervention_date + pd.Timedelta(days=6), max_date)
+        selection = st.date_input(
+            "Holdout period",
+            value=(intervention_date, default_end),
+            min_value=min_date,
+            max_value=max_date,
+            key=f"{key_prefix}holdout_period",
+        )
+        if not isinstance(selection, (tuple, list)) or len(selection) != 2:
+            st.info("Select both a start and an end date for the holdout period.")
+            return None
+        holdout_period = (pd.Timestamp(selection[0]), pd.Timestamp(selection[1]))
+
     return {
         "date_col": date_col,
         "response_col": response_col,
@@ -92,6 +118,7 @@ def render_column_mapping(df: pd.DataFrame, key_prefix: str = "") -> dict | None
         "granularity": granularity,
         "aggregation": aggregation,
         "intervention_date": pd.Timestamp(intervention_date),
+        "holdout_period": holdout_period,
     }
 
 

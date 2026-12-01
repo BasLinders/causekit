@@ -58,6 +58,61 @@ def shape_for_model(
     return df[cols]
 
 
+# Period frequencies matching how resample() labels its buckets: W-MON buckets are
+# labelled by the Monday that ends them, MS buckets by the first day of the month.
+_PERIOD_FREQ = {
+    "Daily": "D",
+    "Weekly": "W-MON",
+    "Monthly": "M",
+}
+
+
+def holdout_mask(
+    index: pd.DatetimeIndex,
+    holdout_period: tuple[pd.Timestamp, pd.Timestamp] | None,
+    granularity: str,
+) -> pd.Series:
+    """
+    Boolean mask (aligned to the resampled index) marking every period that overlaps
+    the holdout date range, inclusive on both ends. A week or month that only partly
+    overlaps the holdout is held out entirely, since its aggregate is contaminated.
+    """
+    if holdout_period is None:
+        return pd.Series(False, index=index)
+
+    start, end = holdout_period
+    periods = index.to_period(_PERIOD_FREQ[granularity])
+    overlaps = (periods.start_time <= end) & (periods.end_time >= start)
+    return pd.Series(overlaps, index=index)
+
+
+def holdout_span(
+    index: pd.DatetimeIndex,
+    mask: pd.Series,
+    granularity: str,
+) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    """Calendar span covered by the held-out periods, for shading in charts."""
+    if not mask.any():
+        return None
+    periods = index[mask.values].to_period(_PERIOD_FREQ[granularity])
+    return periods.start_time.min(), periods.end_time.max()
+
+
+def apply_holdout(model_df: pd.DataFrame, mask: pd.Series) -> pd.DataFrame:
+    """
+    Blank out the response (first column) for held-out periods. tfcausalimpact treats
+    NaN responses as missing: in the pre-period they're skipped when fitting, in the
+    post-period they're dropped from the effect estimates and summary, while the
+    forecast still steps through them so the counterfactual stays aligned in time.
+    Covariates are left intact — the library doesn't accept NaN covariates.
+    """
+    if not mask.any():
+        return model_df
+    held_out = model_df.copy()
+    held_out.loc[mask.values, held_out.columns[0]] = float("nan")
+    return held_out
+
+
 def shape_for_did(
     df: pd.DataFrame,
     group_col: str,

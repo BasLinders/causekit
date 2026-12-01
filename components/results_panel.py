@@ -10,6 +10,7 @@ OBSERVED_COLOR = "#1f77b4"
 COUNTERFACTUAL_COLOR = "#d62728"
 EFFECT_COLOR = "#2ca02c"
 INTERVENTION_COLOR = "#555555"
+HOLDOUT_COLOR = "#999999"
 CI_ALPHA = 0.2
 
 # Required tfcausalimpact inference columns, keyed by the chart that needs them.
@@ -24,6 +25,13 @@ def render(result: CausalImpactResult) -> None:
     st.subheader("Results")
 
     _render_report(result.report)
+    if result.holdout_span:
+        start, end = result.holdout_span
+        st.caption(
+            f"Holdout period {start.date()} to {end.date()} is excluded: the effect estimates, "
+            "summary and p-value cover the remaining post-period only. The counterfactual is "
+            "still forecast through the holdout, so later estimates stay aligned in time."
+        )
     _render_headline_metric(result)
     _render_actual_vs_predicted(result)
     _render_pointwise_effect(result)
@@ -46,8 +54,14 @@ def _render_headline_metric(result: CausalImpactResult) -> None:
     if post.empty:
         return
 
-    absolute_effect = post["post_cum_effects_means"].iloc[-1]
-    counterfactual_total = post["post_cum_preds_means"].iloc[-1]
+    # dropna: a holdout at the end of the post-period leaves trailing NaN rows.
+    cum_effects = post["post_cum_effects_means"].dropna()
+    cum_preds = post["post_cum_preds_means"].dropna()
+    if cum_effects.empty or cum_preds.empty:
+        return
+
+    absolute_effect = cum_effects.iloc[-1]
+    counterfactual_total = cum_preds.iloc[-1]
 
     col1, col2 = st.columns(2)
     col1.metric("Cumulative effect", f"{absolute_effect:,.2f}")
@@ -69,7 +83,12 @@ def _new_axes(figsize: tuple[float, float]):
     return fig, ax
 
 
-def _finish_axes(fig, ax, intervention_date) -> None:
+def _finish_axes(fig, ax, intervention_date, holdout_span=None) -> None:
+    if holdout_span:
+        ax.axvspan(
+            holdout_span[0], holdout_span[1],
+            color=HOLDOUT_COLOR, alpha=0.15, linewidth=0, label="Holdout (excluded)",
+        )
     ax.axvline(
         intervention_date,
         color=INTERVENTION_COLOR,
@@ -116,7 +135,7 @@ def _render_actual_vs_predicted(result: CausalImpactResult) -> None:
     )
 
     ax.set_ylabel("Value")
-    _finish_axes(fig, ax, intervention_date)
+    _finish_axes(fig, ax, intervention_date, result.holdout_span)
     st.pyplot(fig)
     plt.close(fig)
 
@@ -152,7 +171,7 @@ def _render_pointwise_effect(result: CausalImpactResult) -> None:
     )
 
     ax.set_ylabel("Effect")
-    _finish_axes(fig, ax, intervention_date)
+    _finish_axes(fig, ax, intervention_date, result.holdout_span)
     st.pyplot(fig)
     plt.close(fig)
 
@@ -190,7 +209,7 @@ def _render_cumulative_effect(result: CausalImpactResult) -> None:
     )
 
     ax.set_ylabel("Cumulative effect")
-    _finish_axes(fig, ax, intervention_date)
+    _finish_axes(fig, ax, intervention_date, result.holdout_span)
     st.pyplot(fig)
     plt.close(fig)
 
@@ -337,6 +356,8 @@ def _render_download(result: CausalImpactResult) -> None:
     ]
     export_df = result.inferences[export_cols].copy()
     export_df.insert(0, "observed", result.observed)
+    if result.holdout_mask is not None:
+        export_df.insert(1, "holdout", result.holdout_mask.reindex(export_df.index, fill_value=False))
 
     st.download_button(
         "Download results as CSV",

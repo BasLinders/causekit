@@ -107,6 +107,8 @@ with st.expander("How to use"):
            Select the appropriate aggregation method (sum for volume metrics, mean for rates).
         4. **Set the intervention date** — the date on which the intervention occurred.
            This splits the series into the pre-period (model training) and post-period (effect estimation).
+           Optionally, **exclude a holdout period** — e.g. a ramp-up window after launch, or a stretch
+           distorted by an unrelated event. Held-out dates don't count towards the estimated effect.
         5. **Review assumption checks** — address any warnings before proceeding.
         6. **Run the analysis** and review the results.
         """
@@ -211,6 +213,7 @@ for warning in gap_warnings:
     st.warning(warning)
 
 df = wrangler.resample(df, mapping["granularity"], mapping["aggregation"])
+held_out = wrangler.holdout_mask(df.index, mapping["holdout_period"], mapping["granularity"])
 
 # ── 4. Validation ──────────────────────────────────────────────────────────────
 
@@ -222,6 +225,7 @@ validation = validator.validate(
     covariate_cols=mapping["covariate_cols"],
     selected_granularity=mapping["granularity"],
     native_granularity=native_granularity,
+    holdout_mask=held_out,
 )
 
 for error in validation.errors:
@@ -237,11 +241,20 @@ if not validation.valid:
 
 st.divider()
 pre_period, post_period = wrangler.split_periods(df, mapping["intervention_date"])
-pre_series = df.loc[pre_period[0]:pre_period[1], mapping["response_col"]]
+pre_series = df.loc[pre_period[0]:pre_period[1], mapping["response_col"]].mask(held_out)
 
 if post_period[0].date() != mapping["intervention_date"].date():
     st.caption(
         f"Intervention date aligned to {post_period[0].date()} to match the selected granularity."
+    )
+
+span = wrangler.holdout_span(df.index, held_out, mapping["granularity"])
+if span:
+    n_held_out = int(held_out.sum())
+    st.caption(
+        f"Holdout: {n_held_out} period{'s' if n_held_out != 1 else ''} "
+        f"({span[0].date()} to {span[1].date()}) excluded from the analysis"
+        + (" — partially covered weeks/months are held out entirely." if mapping["granularity"] != "Daily" else ".")
     )
 
 assumption_results = stationarity.run_all(pre_series, mapping["covariate_cols"])
@@ -259,7 +272,14 @@ if st.button("Run Causal Impact analysis", type="primary"):
 
     with st.spinner("Fitting model…"):
         try:
-            result = causal_impact.run(model_df, pre_period, post_period)
+            result = causal_impact.run(
+                wrangler.apply_holdout(model_df, held_out),
+                pre_period,
+                post_period,
+                observed=model_df.iloc[:, 0],
+                holdout_mask=held_out,
+                holdout_span=span,
+            )
         except Exception as e:
             st.error(f"Model fitting failed: {e}")
             st.stop()

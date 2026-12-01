@@ -39,9 +39,13 @@ def validate(
     selected_granularity: str = "Daily",
     native_granularity: str | None = None,
     covariate_cols: list[str] | None = None,
+    holdout_mask: pd.Series | None = None,
 ) -> ValidationResult:
     errors: list[str] = []
     warnings: list[str] = []
+
+    if holdout_mask is None:
+        holdout_mask = pd.Series(False, index=df.index)
 
     # Response column
     if response_col not in df.columns:
@@ -68,18 +72,35 @@ def validate(
     elif intervention_date >= df.index.max():
         errors.append("Intervention date must fall before the end of the time series.")
     else:
-        pre_period_points = (df.index < intervention_date).sum()
+        is_pre = df.index < intervention_date
+        held_out = holdout_mask.values
+        pre_period_points = int((is_pre & ~held_out).sum())
         threshold = PRE_PERIOD_THRESHOLDS.get(selected_granularity, 28)
         label = PRE_PERIOD_LABELS.get(selected_granularity, "4 full weeks")
         unit = PERIOD_UNIT.get(selected_granularity, "day")
+        held_out_note = " (excluding the holdout period)" if (is_pre & held_out).any() else ""
 
         if pre_period_points < threshold:
             warnings.append(
                 f"The pre-period contains {pre_period_points} {unit}"
-                f"{'s' if pre_period_points != 1 else ''}. "
+                f"{'s' if pre_period_points != 1 else ''}{held_out_note}. "
                 f"At least {threshold} are recommended ({label}) "
                 "for a reliable counterfactual estimate."
             )
+
+        # Holdout checks
+        if holdout_mask.any():
+            if not (~is_pre & ~held_out).any():
+                errors.append(
+                    "The holdout period covers the entire post-period, leaving nothing to "
+                    "estimate the effect on. Shorten the holdout or extend the data."
+                )
+            held_out_pre = int((is_pre & held_out).sum())
+            if held_out_pre:
+                warnings.append(
+                    f"The holdout period overlaps {held_out_pre} pre-period {unit}"
+                    f"{'s' if held_out_pre != 1 else ''}. These are skipped when training the model."
+                )
 
     # Covariate columns
     if covariate_cols:
