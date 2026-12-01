@@ -24,15 +24,8 @@ _REQUIRED_COLUMNS = {
 def render(result: CausalImpactResult) -> None:
     st.subheader("Results")
 
+    _render_overview(result)
     _render_report(result.report)
-    if result.holdout_span:
-        start, end = result.holdout_span
-        st.caption(
-            f"Holdout period {start.date()} to {end.date()} is excluded: the effect estimates, "
-            "summary and p-value cover the remaining post-period only. The counterfactual is "
-            "still forecast through the holdout, so later estimates stay aligned in time."
-        )
-    _render_headline_metric(result)
     _render_actual_vs_predicted(result)
     _render_pointwise_effect(result)
     _render_cumulative_effect(result)
@@ -45,29 +38,61 @@ def _render_report(report: str) -> None:
     st.info(report)
 
 
-def _render_headline_metric(result: CausalImpactResult) -> None:
-    inferences = result.inferences
-    if "post_cum_effects_means" not in inferences.columns or "post_cum_preds_means" not in inferences.columns:
+def _fmt(value: float) -> str:
+    return f"{value:,.2f}"
+
+
+def _fmt_interval(lower: float, upper: float, pct: bool = False) -> str:
+    lo, hi = sorted((lower, upper))
+    if pct:
+        return f"[{lo * 100:+.1f}%, {hi * 100:+.1f}%]"
+    return f"[{_fmt(lo)}, {_fmt(hi)}]"
+
+
+def _render_overview(result: CausalImpactResult) -> None:
+    """
+    Fixed-format overview of the key numbers, identical in layout for every run so
+    results can be compared side by side — the prose report below buries them.
+    """
+    summary = result.summary_data
+    if summary is None:
         return
 
-    post = inferences[inferences.index >= result.post_period[0]]
-    if post.empty:
-        return
+    st.markdown("#### Overview")
 
-    # dropna: a holdout at the end of the post-period leaves trailing NaN rows.
-    cum_effects = post["post_cum_effects_means"].dropna()
-    cum_preds = post["post_cum_preds_means"].dropna()
-    if cum_effects.empty or cum_preds.empty:
-        return
+    post_start, post_end = result.post_period
+    n_held_out = result.n_post_periods - result.n_analyzed_periods
+    context = (
+        f"Post-period {post_start.date()} to {post_end.date()} · "
+        f"{result.n_analyzed_periods} of {result.n_post_periods} periods analyzed"
+    )
+    if n_held_out:
+        context += f" ({n_held_out} held out)"
+    if result.p_value is not None:
+        context += f" · p = {result.p_value:.3f}"
+    st.markdown(context)
 
-    absolute_effect = cum_effects.iloc[-1]
-    counterfactual_total = cum_preds.iloc[-1]
+    ci = _ci_label(result.alpha)
+    rows = {}
+    for label, col in (("Average per period", "average"), ("Total", "cumulative")):
+        s = summary[col]
+        rows[label] = {
+            "Actual": _fmt(s["actual"]),
+            "Predicted": _fmt(s["predicted"]),
+            f"Predicted ({ci})": _fmt_interval(s["predicted_lower"], s["predicted_upper"]),
+            "Effect": _fmt(s["abs_effect"]),
+            f"Effect ({ci})": _fmt_interval(s["abs_effect_lower"], s["abs_effect_upper"]),
+            "Relative effect": f"{s['rel_effect'] * 100:+.1f}%",
+            f"Relative effect ({ci})": _fmt_interval(s["rel_effect_lower"], s["rel_effect_upper"], pct=True),
+        }
+    st.table(pd.DataFrame(rows))
 
-    col1, col2 = st.columns(2)
-    col1.metric("Cumulative effect", f"{absolute_effect:,.2f}")
-    if counterfactual_total:
-        relative_pct = absolute_effect / counterfactual_total * 100
-        col2.metric("Relative lift", f"{relative_pct:+.1f}%")
+    if n_held_out:
+        st.caption(
+            "Held-out periods are excluded from every number above, the report and the "
+            "p-value. Totals cover the analyzed periods only — compare totals between runs "
+            "only when they analyze the same number of periods; otherwise compare averages."
+        )
 
 
 def _missing_columns(inferences, chart_key: str) -> list[str]:

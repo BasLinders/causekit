@@ -78,12 +78,15 @@ def render_column_mapping(df: pd.DataFrame, key_prefix: str = "") -> dict | None
 
     intervention_date = st.date_input(
         "Intervention date",
-        value=min_date + (max_date - min_date) // 2,
+        value=None,
         min_value=min_date,
         max_value=max_date,
         key=f"{key_prefix}intervention_date",
         help="The date on which the intervention occurred. Splits the series into pre and post periods.",
     )
+    if intervention_date is None:
+        st.info("Select the intervention date to continue.")
+        return None
 
     holdout_period = None
     use_holdout = st.checkbox(
@@ -204,12 +207,15 @@ def render_did_column_mapping(df: pd.DataFrame, key_prefix: str = "") -> dict | 
 
     intervention_date = st.date_input(
         "Intervention date",
-        value=min_date + (max_date - min_date) // 2,
+        value=None,
         min_value=min_date,
         max_value=max_date,
         key=f"{key_prefix}intervention_date",
         help="The date on which the intervention occurred. Splits the series into pre and post periods.",
     )
+    if intervention_date is None:
+        st.info("Select the intervention date to continue.")
+        return None
 
     return {
         "time_col": time_col,

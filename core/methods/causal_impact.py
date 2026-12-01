@@ -28,6 +28,8 @@ def run(
     # so held-out periods show up as gaps in the charts instead of being bridged.
     inferences = ci.inferences.reindex(ci.inferences.index.union(df.index))
 
+    post_response = df.loc[post_period[0]:post_period[1]].iloc[:, 0]
+
     return CausalImpactResult(
         inferences=inferences,
         observed=observed if observed is not None else df.iloc[:, 0],
@@ -38,4 +40,8 @@ def run(
         alpha=alpha,
         holdout_mask=holdout_mask if holdout_mask is not None and holdout_mask.any() else None,
         holdout_span=holdout_span,
+        summary_data=ci.summary_data,
+        p_value=float(ci.p_value),
+        n_post_periods=len(post_response),
+        n_analyzed_periods=int(post_response.notna().sum()),
     )

@@ -13,6 +13,10 @@ class CausalImpactResult:
     alpha: float = 0.05
     holdout_mask: pd.Series | None = None                        # True for held-out periods
     holdout_span: tuple[pd.Timestamp, pd.Timestamp] | None = None  # Calendar span, for shading
+    summary_data: pd.DataFrame | None = None  # tfcausalimpact summary: rows actual/predicted/..., cols average/cumulative
+    p_value: float | None = None
+    n_post_periods: int = 0       # Periods in the post-period
+    n_analyzed_periods: int = 0   # Post periods actually counted (excludes holdout)
 
 
 @dataclass
